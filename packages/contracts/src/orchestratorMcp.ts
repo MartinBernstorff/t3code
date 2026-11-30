@@ -674,6 +674,13 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
+/** The message that starts a moved thread's first turn where it landed. */
+export const threadMoveMessageId = (threadId: ThreadId) => MessageId.make(`${threadId}:continue`);
+
+/** Whether a move started the thread with this message. Clients draw it as a divider. */
+export const isThreadMoveMessage = (message: { readonly id: string }): boolean =>
+  /^thread:import:[0-9a-f]+:continue$/.test(message.id);
+
 export const OrchestratorMcpThreadImportResult = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,

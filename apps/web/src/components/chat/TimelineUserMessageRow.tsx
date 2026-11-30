@@ -3,14 +3,18 @@ import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
+  isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ScopedThreadRef,
   type ServerProviderSkill,
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
+import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -27,17 +31,20 @@ import {
 } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import {
+  ArrowRightIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
   type LucideIcon,
   MessagesSquareIcon,
+  MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
 } from "lucide-react";
 import { Link as LinkIconNode } from "lucide";
 import { Button, InlineButton } from "../ui/button";
+import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -269,10 +276,49 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
       environmentId={ctx.activeThreadEnvironmentId}
       onOpenThread={(threadId) => ctx.onOpenThread(ThreadId.make(threadId))}
     />
+  ) : isThreadMoveMessage(row.message) ? (
+    <ThreadMovedRow threadRef={ctx.threadRef} environmentId={ctx.activeThreadEnvironmentId} />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
     <AutomationMessageRow row={row} />
   ) : (
     <UserTimelineRow row={row} />
+  );
+}
+
+/**
+ * Where a thread that moved from another machine picks up; what is above it happened there.
+ * Drawn as a context handoff is, with the two machines in place of the two models.
+ */
+function ThreadMovedRow(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly environmentId: EnvironmentId;
+}) {
+  const machines = useEnvironmentMachines();
+  const from = useQuietThreadShell(props.threadRef)?.linkOrigin?.label;
+  const to = useEnvironment(props.environmentId);
+  return (
+    <TimelineSystemDivider
+      icon={MonitorUpIcon}
+      label="Thread moved"
+      showDetailSeparator={false}
+      detail={
+        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+          <span className="truncate">{from ?? "from another machine"}</span>
+          {to === null ? null : (
+            <>
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <EnvironmentMachineIcon
+                  kind={machines.get(to.environmentId) ?? "server"}
+                  className="size-3 shrink-0"
+                />
+                <span className="truncate font-medium">{to.label}</span>
+              </span>
+            </>
+          )}
+        </span>
+      }
+    />
   );
 }
 
