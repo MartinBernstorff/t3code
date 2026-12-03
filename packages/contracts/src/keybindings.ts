@@ -49,6 +49,9 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.priority.medium",
   "thread.priority.low",
   "thread.priority.none",
+  "thread.engagement.engaged",
+  "thread.engagement.inbox",
+  "thread.engagement.queued",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ] as const;
 

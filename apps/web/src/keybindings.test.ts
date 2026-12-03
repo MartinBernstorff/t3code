@@ -265,6 +265,20 @@ describe("thread undo shortcut", () => {
   });
 });
 
+describe("thread engagement shortcuts", () => {
+  it("set the hovered thread's engagement only while nothing takes typing", () => {
+    const resolve = (context: Record<string, boolean>) =>
+      resolveShortcutCommand(event({ key: "1" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Win32",
+        context: { editableFocus: false, ...context },
+      });
+    assert.strictEqual(resolve({ threadHovered: true }), "thread.engagement.engaged");
+    assert.isNull(resolve({ threadHovered: false }));
+    assert.isNull(resolve({ threadHovered: true, editableFocus: true }));
+    assert.isNull(resolve({ threadHovered: true, terminalFocus: true }));
+  });
+});
+
 describe("split/new/close terminal shortcuts", () => {
   it("supports when expressions", () => {
     const keybindings = compile([
