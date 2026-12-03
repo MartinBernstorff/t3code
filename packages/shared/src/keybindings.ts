@@ -140,6 +140,21 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+3", command: "thread.priority.medium", when: "!terminalFocus" },
   { key: "mod+alt+4", command: "thread.priority.low", when: "!terminalFocus" },
   { key: "mod+alt+0", command: "thread.priority.none", when: "!terminalFocus" },
+  {
+    key: "1",
+    command: "thread.engagement.engaged",
+    when: "threadHovered && !editableFocus && !terminalFocus",
+  },
+  {
+    key: "2",
+    command: "thread.engagement.inbox",
+    when: "threadHovered && !editableFocus && !terminalFocus",
+  },
+  {
+    key: "3",
+    command: "thread.engagement.queued",
+    when: "threadHovered && !editableFocus && !terminalFocus",
+  },
   ...THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
     key: `mod+${index + 1}`,
     command,

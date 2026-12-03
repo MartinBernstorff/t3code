@@ -61,6 +61,7 @@ import {
   AuthOrchestrationOperateScope,
   ProjectId,
   type ScopedThreadRef,
+  type ThreadEngagement,
   type ThreadId,
   type ThreadTagFilter,
 } from "@t3tools/contracts";
@@ -137,6 +138,7 @@ import {
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { registerCommands } from "../shortcuts/dispatcher";
+import { THREAD_ENGAGEMENT_OPTIONS } from "../threadEngagement";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { useTerminalFocus } from "../hooks/useTerminalFocus";
@@ -369,6 +371,12 @@ interface SidebarThreadPartitionInput {
 
 function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
+}
+
+// Read at keydown so hover tracking costs no renders.
+function hoveredSidebarThreadKey(): string | null {
+  const rows = document.querySelectorAll<HTMLElement>("li[data-thread-item]:hover");
+  return rows[rows.length - 1]?.dataset.threadItem ?? null;
 }
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
@@ -3506,6 +3514,50 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (event.repeat) return;
     void updateClientSettings({ sidebarMinimal: !sidebarMinimal });
   });
+  const setHoveredThreadEngagement = useStableCallback(
+    (event: KeyboardEvent, engagement: ThreadEngagement) => {
+      const threadKey = hoveredSidebarThreadKey();
+      const thread = threadKey === null ? undefined : threadByKey.get(threadKey);
+      if (
+        thread === undefined ||
+        serverConfigs.get(thread.environmentId)?.environment.capabilities?.threadEngagement !== true
+      ) {
+        return false;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || thread.engagement === engagement || !checkThreadOperations([thread])) {
+        return;
+      }
+      void setThreadEngagement(scopeThreadRef(thread.environmentId, thread.id), engagement).then(
+        (result) => {
+          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Failed to set thread engagement",
+              description: error instanceof Error ? error.message : "An error occurred.",
+            }),
+          );
+        },
+      );
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the hovered-card engagement shortcuts with the app's keydown dispatcher
+  useEffect(
+    () =>
+      registerCommands(
+        Object.fromEntries(
+          THREAD_ENGAGEMENT_OPTIONS.map((option) => [
+            option.shortcutCommand,
+            (event: KeyboardEvent) => setHoveredThreadEngagement(event, option.value),
+          ]),
+        ),
+        { context: () => ({ threadHovered: hoveredSidebarThreadKey() !== null }) },
+      ),
+    [setHoveredThreadEngagement],
+  );
   // Capture phase: the composer's bold guard swallows Mod+Shift+B when nothing is selected.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the sidebar shortcuts with the app's keydown dispatcher
   useEffect(

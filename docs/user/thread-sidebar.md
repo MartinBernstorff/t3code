@@ -82,7 +82,8 @@ an order wins.
 
 Engagement marks whether you are working on a thread now (**Engaged**), have not
 looked at it yet (**Inbox**), or plan to work on it next (**Queued**). Set it from a
-thread's menu, or run **Set engagement...** from the command palette. Threads you
+thread's menu, or run **Set engagement...** from the command palette. While the pointer
+rests on a sidebar thread, press `1` for Engaged, `2` for Inbox, or `3` for Queued. Threads you
 create in the app start as Engaged; threads that agents, scripts, or scheduled tasks
 create start in the Inbox. Sending a message to a thread from the app marks it Engaged;
 messages from agents, the CLI, or scheduled tasks leave its engagement unchanged.
