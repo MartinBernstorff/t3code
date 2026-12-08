@@ -9,6 +9,7 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
+  resolveSidebarFocus,
   resolveSidebarRowThreadId,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
@@ -174,6 +175,42 @@ describe("sidebar thread lineage helpers", () => {
     const loopA = subagentOf("thread-loop-a", ThreadId.make("thread-loop-b"));
     const loopB = subagentOf("thread-loop-b", loopA.id);
     expect(resolveSidebarRowThreadId(loopA.id, environmentId, [loopA, loopB])).toBe(loopA.id);
+  });
+
+  it("focuses a thread's row and ends focus when another thread or a draft opens", () => {
+    const environmentId = EnvironmentId.make("environment-focus");
+    const keyOf = (id: ThreadId) => scopedThreadKey(scopeThreadRef(environmentId, id));
+    const root = makeThreadFixture({ id: ThreadId.make("thread-root"), environmentId });
+    const other = makeThreadFixture({ id: ThreadId.make("thread-other"), environmentId });
+    const child = makeThreadFixture({
+      id: ThreadId.make("thread-child"),
+      environmentId,
+      lineage: { rootThreadId: root.id, parentThreadId: root.id, relationshipToParent: "subagent" },
+    });
+    const archived = makeThreadFixture({
+      id: ThreadId.make("thread-archived"),
+      environmentId,
+      archivedAt: "2026-03-09T10:00:00.000Z",
+    });
+    const threads = [root, other, child, archived];
+    const focus = (
+      focusedThreadKey: string | null,
+      route: "thread" | "draft" | null,
+      routeRowThreadKey: string | null,
+    ) => resolveSidebarFocus({ focusedThreadKey, threads, route, routeRowThreadKey });
+
+    // Focusing a subagent focuses its parent's row, which keeps the subagent.
+    const fromChild = focus(keyOf(child.id), "thread", keyOf(root.id));
+    expect(fromChild.rowKey).toBe(keyOf(root.id));
+    expect(fromChild.threads.map((thread) => thread.id)).toEqual([root.id, child.id]);
+    expect(fromChild.leaves).toBe(false);
+    expect(focus(keyOf(root.id), null, null).leaves).toBe(false);
+    expect(focus(keyOf(root.id), "thread", keyOf(other.id)).leaves).toBe(true);
+    expect(focus(keyOf(root.id), "draft", null).leaves).toBe(true);
+    const archivedFocus = focus(keyOf(archived.id), "thread", keyOf(archived.id));
+    expect(archivedFocus.threads).toBe(threads);
+    expect(archivedFocus.leaves).toBe(true);
+    expect(focus(null, "draft", null)).toEqual({ rowKey: null, threads, leaves: false });
   });
 });
 

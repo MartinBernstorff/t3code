@@ -13,6 +13,8 @@ export type ThreadActionMenuId =
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
+  | "focus"
+  | "unfocus"
   | "turn-into-project"
   | "project-settings"
   | "pin"
@@ -93,6 +95,8 @@ export interface ThreadActionMenuState {
     readonly label: string;
     readonly isActive: boolean;
   } | null;
+  /** Sidebar focus mode; null where the menu cannot focus a thread. */
+  readonly focus?: { readonly isActive: boolean } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
@@ -204,6 +208,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
   return ![
     "find",
     "new-thread-on-branch",
+    "focus",
+    "unfocus",
     "project-settings",
     "mark-unread",
     "share-guest",
@@ -347,6 +353,13 @@ export function buildThreadActionMenuItems(
               : `Filter by ${state.projectFilter.label}`,
             icon: "folder-tree",
           },
+        ]
+      : []),
+    ...(state.focus
+      ? [
+          state.focus.isActive
+            ? { id: "unfocus" as const, label: "Exit focus", icon: "focus" }
+            : { id: "focus" as const, label: "Focus on thread", icon: "focus" },
         ]
       : []),
     ...(state.canTurnIntoProject
