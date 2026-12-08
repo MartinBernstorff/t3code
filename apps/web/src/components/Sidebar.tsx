@@ -236,6 +236,7 @@ import {
   useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
+  resolveSidebarFocus,
   resolveSidebarRowThreadId,
 } from "./Sidebar.logic";
 import {
@@ -262,6 +263,7 @@ import {
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import { SidebarFocusBar } from "./sidebar/SidebarFocusBar";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
@@ -1233,6 +1235,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const focusedThreadKey = useUiStateStore((store) => store.sidebarFocusedThreadKey);
+  const setFocusedThreadKey = useUiStateStore((store) => store.setSidebarFocusedThreadKey);
   const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
     reduceSidebarProjectScopeMenuState,
     { open: false, query: "" },
@@ -1353,6 +1357,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = !sidebarMinimal && threadSearchQuery.trim().length > 0;
+  const {
+    rowKey: focusedRowKey,
+    threads: focusedThreads,
+    leaves: leavesFocus,
+  } = resolveSidebarFocus({
+    focusedThreadKey,
+    threads,
+    route: routeTarget === null ? null : routeTarget.kind === "draft" ? "draft" : "thread",
+    routeRowThreadKey,
+  });
+  const isFocused = focusedRowKey !== null;
+  // Route changes arrive from history, links and the palette, so no single
+  // navigation handler can end focus when the user switches threads.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the persisted focus when the route moves to another thread
+  useEffect(() => {
+    if (leavesFocus) setFocusedThreadKey(null);
+  }, [leavesFocus, setFocusedThreadKey]);
 
   // History, the palette and links can open a thread the scope hides or the list
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
@@ -1596,7 +1617,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads,
+    // Search still reaches every thread; picking one ends focus.
+    threads: isSearchingThreads ? threads : focusedThreads,
     delegatedUnderParent,
     tagFilter,
     routeRowThreadKey,
@@ -1607,7 +1629,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      !isFocused && (scopedProjectGroups.length > 0 || (group.pinned && !group.archived)),
     laneProjects: scopedProjectGroups.length === 0 ? projectGroups : scopedProjectGroups,
     dragging: dragState !== null,
   });
@@ -3101,6 +3123,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
                     }
                   : null,
+              focus: { isActive: focusedRowKey === threadShellKey(thread) },
               isPinned,
               isSettled,
               autoSettleEnabled: thread.autoSettleDisabledAt == null,
@@ -3231,6 +3254,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "focus":
+            // Focus lands after navigating, or the switch away would end it.
+            if (routeRowThreadKey !== threadShellKey(thread)) await navigateToThread(threadRef);
+            clearSelection();
+            setFocusedThreadKey(threadShellKey(thread));
+            return;
+          case "unfocus":
+            setFocusedThreadKey(null);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(
@@ -3876,6 +3908,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }
                 onChoosePreset={() => setTagFilterMenuOpen(true)}
               />
+              {isFocused ? <SidebarFocusBar onExit={() => setFocusedThreadKey(null)} /> : null}
             </>
           )
         }
@@ -4118,17 +4151,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                       };
                       const from = isContextDrag ? null : (dragState?.activeSection ?? null);
-                      const items: ReactNode[] = [
-                        <SidebarDraftBlock
-                          key="draft-sessions"
-                          projectByKey={projectByKey}
-                          projectDisplayNameByKey={projectDisplayNameByKey}
-                          scopedProjectKeys={scopedProjectKeys}
-                          routeDraftId={routeDraftIdForRows}
-                          onNavigateToDraft={navigateToDraft}
-                          onDraftContextMenu={handleDraftContextMenu}
-                        />,
-                      ];
+                      const items: ReactNode[] = isFocused
+                        ? []
+                        : [
+                            <SidebarDraftBlock
+                              key="draft-sessions"
+                              projectByKey={projectByKey}
+                              projectDisplayNameByKey={projectDisplayNameByKey}
+                              scopedProjectKeys={scopedProjectKeys}
+                              routeDraftId={routeDraftIdForRows}
+                              onNavigateToDraft={navigateToDraft}
+                              onDraftContextMenu={handleDraftContextMenu}
+                            />,
+                          ];
                       for (const item of sidebarListItems) {
                         if (
                           laneRows !== null &&
@@ -4360,7 +4395,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads &&
           !hasProjectFolders &&
-          visibleDraftSessionCount === 0 &&
+          (visibleDraftSessionCount === 0 || isFocused) &&
           pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +

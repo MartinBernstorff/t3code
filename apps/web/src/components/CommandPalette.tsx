@@ -61,6 +61,7 @@ import {
   ArrowLeftIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  FocusIcon,
   ChartNoAxesColumnIncreasingIcon,
   CheckCircle2Icon,
   CheckIcon,
@@ -288,6 +289,7 @@ import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindin
 import { settleAndAdvance } from "../settleAndAdvance";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
+import { useUiStateStore } from "../uiStateStore";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
@@ -735,6 +737,8 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
+  const focusedThreadKey = useUiStateStore((store) => store.sidebarFocusedThreadKey);
+  const setFocusedThreadKey = useUiStateStore((store) => store.setSidebarFocusedThreadKey);
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
@@ -1392,6 +1396,26 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         openThreadFind(activeThreadKey);
       },
+    });
+  }
+
+  if (focusedThreadKey !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:exit-focus",
+      title: "Exit focus mode",
+      searchTerms: ["focus", "unfocus", "show all threads", "sidebar"],
+      icon: <FocusIcon className={ITEM_ICON_CLASS} />,
+      run: async () => setFocusedThreadKey(null),
+    });
+  } else if (activeThreadKey !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:focus-thread",
+      title: "Focus on current thread",
+      searchTerms: ["focus", "hide other threads", "sidebar"],
+      icon: <FocusIcon className={ITEM_ICON_CLASS} />,
+      run: async () => setFocusedThreadKey(activeThreadKey),
     });
   }
 

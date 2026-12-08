@@ -48,6 +48,7 @@ describe("buildThreadActionMenuItems", () => {
       const items = buildThreadActionMenuItems({
         ...baseState,
         canOperate: false,
+        focus: { isActive: reversed },
         isPinned: reversed,
         isSettled: reversed,
         isSnoozed: reversed,

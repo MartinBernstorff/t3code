@@ -717,6 +717,50 @@ export function resolveSidebarRowThreadId(
 }
 
 /**
+ * Focus applies to the row a focused thread shows under, so the palette can focus a
+ * subagent. Opening another thread or a new draft, or archiving it, ends it.
+ */
+export function resolveSidebarFocus<
+  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage">,
+>(input: {
+  readonly focusedThreadKey: string | null;
+  readonly threads: readonly T[];
+  readonly route: "thread" | "draft" | null;
+  readonly routeRowThreadKey: string | null;
+}): { readonly rowKey: string | null; readonly threads: readonly T[]; readonly leaves: boolean } {
+  const { focusedThreadKey, threads } = input;
+  const rowKeyOf = (thread: T) =>
+    scopedThreadKey(
+      scopeThreadRef(
+        thread.environmentId,
+        isSidebarHiddenThread(thread)
+          ? resolveSidebarRowThreadId(thread.id, thread.environmentId, threads)
+          : thread.id,
+      ),
+    );
+  const focused =
+    focusedThreadKey === null
+      ? undefined
+      : threads.find(
+          (thread) =>
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === focusedThreadKey,
+        );
+  // A focus not loaded yet may still arrive, so only an archived one ends.
+  const rowKey = focused === undefined || focused.archivedAt !== null ? null : rowKeyOf(focused);
+  const leaves =
+    focusedThreadKey !== null &&
+    (focused?.archivedAt != null ||
+      (input.routeRowThreadKey === null
+        ? input.route === "draft"
+        : rowKey !== null && input.routeRowThreadKey !== rowKey));
+  return {
+    rowKey,
+    threads: rowKey === null ? threads : threads.filter((thread) => rowKeyOf(thread) === rowKey),
+    leaves,
+  };
+}
+
+/**
  * `delegatedUnderParent` holds the tasks linked environments run for a thread
  * the sidebar lists, by thread key; they show under that thread, as subagents do.
  */
