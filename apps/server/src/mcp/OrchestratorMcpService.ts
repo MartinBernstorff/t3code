@@ -89,6 +89,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   subagentResultForRun,
+  childWorkHoldsCompletion,
   delegatedTaskProgress,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
@@ -1549,9 +1550,11 @@ const make = Effect.gen(function* () {
         : progress.resultRun;
     const taskWorkState =
       childRun?.delegatedTaskId === task.id
-        ? isTerminalTaskStatus(taskStatusForRun(taskResultRun))
-          ? "result_available"
-          : "working"
+        ? !isTerminalTaskStatus(taskStatusForRun(taskResultRun))
+          ? "working"
+          : childWorkHoldsCompletion(childControls)
+            ? "waiting_for_children"
+            : "result_available"
         : progress.state;
     const resultRunIds = [
       ...new Set(
