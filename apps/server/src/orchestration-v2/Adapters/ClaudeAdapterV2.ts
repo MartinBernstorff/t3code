@@ -74,6 +74,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   claudeMcpToolName,
   claudeMcpToolNamePart,
@@ -3248,10 +3249,14 @@ function isClaudeRootTurnFrame(message: SDKMessage): boolean {
 function claudePendingBackgroundTasksFromRoster(
   roster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>,
   awaitedTaskIds: ReadonlySet<string>,
+  wakePendingTasks: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask> = new Map(),
 ): ReadonlyArray<OrchestrationV2PendingBackgroundTask> {
-  return Array.from(roster.values(), (task) =>
-    awaitedTaskIds.has(task.taskId) ? { ...task, awaited: true as const } : task,
-  );
+  return [
+    ...Array.from(roster.values(), (task) =>
+      awaitedTaskIds.has(task.taskId) ? { ...task, awaited: true as const } : task,
+    ),
+    ...Array.from(wakePendingTasks.values()).filter((task) => !roster.has(task.taskId)),
+  ];
 }
 
 function parseClaudeBackgroundTaskEntry(
@@ -5220,6 +5225,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const awaitedBackgroundTasksByNativeThread = yield* Ref.make(
           new Map<string, Set<string>>(),
         );
+        // Held tasks that ended while idle. Their answer comes from the wake turn, so they keep
+        // holding until it starts; releasing earlier reports the turn that only said "waiting".
+        const wakePendingTasksByNativeThread = yield* Ref.make(
+          new Map<string, Map<string, OrchestrationV2PendingBackgroundTask>>(),
+        );
         // Wake eligibility is separate from the Waiting roster. It survives empty
         // background_tasks_changed levels (SDK: empty level can precede task_notification) and
         // is consumed when the first idle notification is buffered/offered so duplicates cannot
@@ -5700,7 +5710,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...input.providerThread,
             providerSessionId: session.id,
             ...(input.status === undefined ? {} : { status: input.status }),
-            pendingBackgroundTasks: claudePendingBackgroundTasksFromRoster(roster, awaitedTaskIds),
+            pendingBackgroundTasks: claudePendingBackgroundTasksFromRoster(
+              roster,
+              awaitedTaskIds,
+              rosterForNativeThread(
+                yield* Ref.get(wakePendingTasksByNativeThread),
+                input.nativeThreadId,
+              ),
+            ),
             ...(goalsByNativeThread.has(input.nativeThreadId)
               ? { goal: goalsByNativeThread.get(input.nativeThreadId) ?? null }
               : {}),
@@ -5847,6 +5864,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return updated;
             });
             yield* clearNativeThreadTaskIdSet(awaitedBackgroundTasksByNativeThread, nativeThreadId);
+            yield* Ref.update(wakePendingTasksByNativeThread, (current) => {
+              if (!current.has(nativeThreadId)) return current;
+              const updated = new Map(current);
+              updated.delete(nativeThreadId);
+              return updated;
+            });
             yield* endClaudeMonitorTasks((_taskId, task) => task.nativeThreadId === nativeThreadId);
           });
 
@@ -8224,6 +8247,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   pendingBackgroundTasks: claudePendingBackgroundTasksFromRoster(
                     roster,
                     awaitedTaskIds,
+                    nativeThreadId === null
+                      ? new Map()
+                      : rosterForNativeThread(
+                          yield* Ref.get(wakePendingTasksByNativeThread),
+                          nativeThreadId,
+                        ),
                   ),
                   status: input.status === "completed" ? "active" : "idle",
                   updatedAt: input.completedAt,
@@ -8677,6 +8706,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         }) {
           const message = input.message;
           let rosterChanged = false;
+          const rosterBefore = rosterForNativeThread(
+            yield* Ref.get(pendingBackgroundTasksByNativeThread),
+            input.nativeThreadId,
+          );
+          const awaitedBefore = taskIdSetForNativeThread(
+            yield* Ref.get(awaitedBackgroundTasksByNativeThread),
+            input.nativeThreadId,
+          );
 
           if (isClaudeBackgroundTasksChangedMessage(message)) {
             const roster = Reflect.get(message, "tasks");
@@ -8742,6 +8779,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!rosterChanged) {
             return false;
           }
+
+          const rosterAfter = rosterForNativeThread(
+            yield* Ref.get(pendingBackgroundTasksByNativeThread),
+            input.nativeThreadId,
+          );
+          const ended =
+            input.activeContext === null
+              ? claudePendingBackgroundTasksFromRoster(rosterBefore, awaitedBefore).filter(
+                  (task) => !rosterAfter.has(task.taskId) && backgroundWorkHoldsCompletion([task]),
+                )
+              : [];
+          yield* Ref.update(wakePendingTasksByNativeThread, (current) => {
+            const previous = rosterForNativeThread(current, input.nativeThreadId);
+            const pending = new Map([...previous].filter(([taskId]) => !rosterAfter.has(taskId)));
+            for (const task of ended) pending.set(task.taskId, task);
+            if (pending.size === previous.size && ended.length === 0) return current;
+            const updated = new Map(current);
+            if (pending.size === 0) updated.delete(input.nativeThreadId);
+            else updated.set(input.nativeThreadId, pending);
+            return updated;
+          });
 
           yield* emitRosterUpdate(input.nativeThreadId, input.activeContext);
           return true;
@@ -11239,6 +11297,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const attachTurn = Effect.gen(function* () {
               querySession.lastTurn = context;
               yield* Ref.set(activeTurn, context);
+              const releasedWakeTasks = yield* Ref.modify(
+                wakePendingTasksByNativeThread,
+                (current) => {
+                  if (!current.has(context.nativeThreadId)) return [false, current] as const;
+                  const updated = new Map(current);
+                  updated.delete(context.nativeThreadId);
+                  return [true, updated] as const;
+                },
+              );
+              if (releasedWakeTasks) yield* emitRosterUpdate(context.nativeThreadId, context);
               if (
                 !isClaudeProviderContinuationTurn(turnInput) &&
                 permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) ===

@@ -10045,12 +10045,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ],
         );
 
-        // Once the task leaves the roster, a reused id starts unmarked.
+        // A task that leaves the roster while idle holds until its wake turn starts, and a
+        // reused id starts unmarked.
         yield* Queue.offer(
           harness.sdkMessages,
           roster(["dev-server"], "00000000-0000-4000-8000-000000000303"),
         );
-        yield* nextRoster((tasks) => tasks.length === 1);
+        assert.deepStrictEqual(
+          marks(yield* nextRoster((tasks) => tasks[0]?.taskId === "dev-server")),
+          [
+            ["dev-server", false],
+            [WAKE_TASK_ID, true],
+          ],
+        );
         yield* Queue.offer(
           harness.sdkMessages,
           roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000304"),
@@ -10085,6 +10092,106 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             [WAKE_TASK_ID, false],
           ],
         );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps a finished awaited task holding until its wake run starts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
+        if (awaitBackgroundTasks === undefined) {
+          throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
+        }
+        const wakeFrame = (subtype: string, uuid: string, fields: object) =>
+          claudeSdkFrame({
+            type: "system",
+            subtype,
+            ...fields,
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          });
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-awaited-wake-1"),
+            text: "Run the build in the background and wait for it.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* awaitBackgroundTasks({
+          providerThread: harness.providerThread,
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        });
+        yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        yield* harness.awaitTerminal(1);
+        yield* Queue.clear(harness.providerThreadReceipts);
+
+        // What Claude sends when the task ends: its status, the notification, an empty roster,
+        // and only then the wake turn that answers it.
+        yield* harness.offerAndWait(
+          wakeFrame("task_updated", "00000000-0000-4000-8000-000000000310", {
+            task_id: WAKE_TASK_ID,
+            patch: { status: "completed" },
+          }),
+        );
+        yield* harness.offerAndWait(wakeNotification);
+        yield* harness.offerAndWait(
+          wakeFrame("background_tasks_changed", "00000000-0000-4000-8000-000000000311", {
+            tasks: [],
+          }),
+        );
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.awaitContinuation(1);
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-awaited-wake-2"),
+            text: "Background task completed.",
+            attachments: [],
+            providerTurnOrdinal: 2,
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+          }),
+        );
+        yield* harness.offerAndWait(wakeAssistant);
+        yield* harness.offerAndWait(wakeResult);
+        yield* harness.awaitTerminal(2);
+
+        // Until the wake run starts, the task must still hold; a release before it lets the
+        // orchestrator report the turn that only said it was waiting.
+        const rosters = (yield* Queue.clear(harness.providerThreadReceipts)).map(
+          ({ providerThread }) => ({
+            status: providerThread.status,
+            tasks: (providerThread.pendingBackgroundTasks ?? []).map((task) => [
+              task.taskId,
+              task.awaited === true,
+            ]),
+          }),
+        );
+        assert.deepStrictEqual(
+          rosters.filter((roster) => roster.status === "idle").map((roster) => roster.tasks),
+          rosters.filter((roster) => roster.status === "idle").map(() => [[WAKE_TASK_ID, true]]),
+        );
+        assert.deepStrictEqual(rosters.at(-1)?.tasks, []);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
