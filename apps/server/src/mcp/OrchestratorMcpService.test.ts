@@ -3518,9 +3518,15 @@ describe("OrchestratorMcpService thread list", () => {
       waitingOnOthers: true,
       linearIssue: "MB-7",
       worktreePath: "/repo/.t3/worktrees/mb-7",
+      branch: "mb/mb-7",
     },
     shell("thread:a-awake", "project:a", false),
-    shell("thread:b-snoozed", "project:b", true),
+    {
+      ...shell("thread:b-snoozed", "project:b", true),
+      worktreePath: "/repo/.t3/worktrees/detached",
+      branch: null,
+    },
+    { ...shell("thread:c-snoozed", "project:c", true), branch: "main" },
   ];
   const service = layerOrchestratorService.pipe(
     Layer.provide(
@@ -3562,6 +3568,7 @@ describe("OrchestratorMcpService thread list", () => {
         [
           ["thread:a-snoozed", "project:a"],
           ["thread:b-snoozed", "project:b"],
+          ["thread:c-snoozed", "project:c"],
         ],
       );
       assert.deepInclude(listed.threads[0], {
@@ -3570,9 +3577,13 @@ describe("OrchestratorMcpService thread list", () => {
         waitingOnOthers: true,
         linearIssue: "MB-7",
         worktreePath: "/repo/.t3/worktrees/mb-7",
+        branch: "mb/mb-7",
       });
       assert.notProperty(listed.threads[1], "priority");
-      assert.notProperty(listed.threads[1], "worktreePath");
+      // Null, not omitted: a script reads an omitted branch as a server that cannot list it.
+      assert.propertyVal(listed.threads[1], "branch", null);
+      assert.notProperty(listed.threads[2], "worktreePath");
+      assert.notProperty(listed.threads[2], "branch");
     }).pipe(Effect.provide(service)),
   );
 });

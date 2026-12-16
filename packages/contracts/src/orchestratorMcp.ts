@@ -381,6 +381,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(OrchestratorMcpThreadPullRequest)),
   /** Omitted when the thread runs in the project folder. */
   worktreePath: Schema.optional(Schema.String),
+  /** Sent with `worktreePath`, null when the thread records no branch. Older servers omit it. */
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
