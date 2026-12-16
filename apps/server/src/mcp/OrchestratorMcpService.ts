@@ -835,7 +835,10 @@ function listItemFromShell(
     interactionMode: shell.interactionMode,
     linkedPullRequest: shell.linkedPullRequest ?? null,
     pullRequests: threadPullRequests(shell.pullRequests),
-    ...(shell.worktreePath !== null && { worktreePath: shell.worktreePath }),
+    ...(shell.worktreePath !== null && {
+      worktreePath: shell.worktreePath,
+      branch: shell.branch,
+    }),
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     ...threadFields(shell),

@@ -162,6 +162,7 @@ it.effect("list --json keeps each thread's worktree path, Linear issue and prior
       interactionMode: "default",
       linkedPullRequest: null,
       worktreePath: "/repo/.t3/worktrees/mb-12",
+      branch: "mb/mb-12",
       settled: false,
       settledAt: null,
       snoozed: false,
@@ -214,6 +215,7 @@ it.effect("list --json keeps each thread's worktree path, Linear issue and prior
     const [listed] = JSON.parse(String((yield* TestConsole.logLines).at(-1)));
     assert.deepInclude(listed, {
       worktreePath: "/repo/.t3/worktrees/mb-12",
+      branch: "mb/mb-12",
       linearIssue: "MB-12",
       priority: "high",
     });
