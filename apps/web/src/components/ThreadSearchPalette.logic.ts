@@ -1,4 +1,5 @@
 import { sortWorkingThreadsBySend } from "@t3tools/client-runtime/state/thread-inbox";
+import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   threadLaneRows,
   type ThreadGroupSection,
@@ -72,7 +73,7 @@ export interface ThreadPaletteGroup {
 
 /**
  * The minimal sidebar's sections across every project: its lanes, or Pinned and Active, then
- * the Working, Waiting, and Snoozed shelves. Settled threads are left out.
+ * the Working, Waiting, and Snoozed shelves, and Settled last, most recently settled first.
  */
 function groupThreadsLikeSidebar(
   threads: ReadonlyArray<SidebarThreadSummary>,
@@ -134,6 +135,7 @@ function groupThreadsLikeSidebar(
           firstValidTimestampMs(left.snoozedUntil) - firstValidTimestampMs(right.snoozedUntil),
       ),
     },
+    { key: "settled", label: "Settled", threads: sortSettledThreads(sections.settled) },
   ];
 }
 

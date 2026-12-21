@@ -25,7 +25,10 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { CommandPaletteContent } from "./CommandPaletteContent";
 import { useProjectLookups } from "./CommandPaletteLookups";
 import { CommandPaletteResults } from "./CommandPaletteResults";
-import { useCommandPaletteThreadItems } from "./CommandPaletteThreadItems";
+import {
+  useCommandPaletteThreadItems,
+  useOlderSettledThreadSearch,
+} from "./CommandPaletteThreadItems";
 import { sidebarInboxReturns } from "./sidebar/inboxReturns";
 import { sidebarTokenClassName } from "./sidebar/SidebarCountTokens";
 import {
@@ -69,6 +72,19 @@ export function ThreadSearchPalette(props: { readonly setOpen: (open: boolean) =
             group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
           ),
         );
+  // Older settled threads are not in the thread list until a search mounts its matches.
+  useOlderSettledThreadSearch(
+    query,
+    scopedProjectGroups.length === 0
+      ? undefined
+      : [
+          ...new Set(
+            scopedProjectGroups.flatMap((group) =>
+              group.memberProjectRefs.map((ref) => ref.projectId),
+            ),
+          ),
+        ],
+  );
   const routeThreadRef = useThreadRouteRef();
   const tokenColor = useClientSettings((settings) => settings.sidebarTokenColor);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
