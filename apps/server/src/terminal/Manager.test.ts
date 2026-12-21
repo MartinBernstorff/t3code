@@ -756,6 +756,8 @@ it.layer(
             { pid: 9003, ppid: 1, name: "zsh" },
             { pid: 9004, ppid: 1, name: "zsh" },
             { pid: 400, ppid: 9004, name: "node" },
+            { pid: 9005, ppid: 1, name: "zsh" },
+            { pid: 500, ppid: 9005, name: "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64" },
           ]),
         }).pipe(Effect.provide(layerWithHostPlatform("linux")));
         yield* manager.open(openInput({ terminalId: "idle" }));
@@ -763,6 +765,7 @@ it.layer(
         yield* manager.open(openInput({ terminalId: "subshell" }));
         yield* manager.open(openInput({ threadId: "thread-2", stopOnSettle: true }));
         yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
+        yield* manager.open(openInput({ terminalId: "git-prompt" }));
 
         yield* manager.closeIdle({ threadId: "thread-1" });
 
@@ -772,6 +775,7 @@ it.layer(
           false,
           false,
           false,
+          true,
         ]);
         yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: false }));
         yield* manager.closeOnSettle({ threadId: "thread-1" });
@@ -783,6 +787,7 @@ it.layer(
           false,
           false,
           false,
+          true,
           true,
         ]);
       }),
