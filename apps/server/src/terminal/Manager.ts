@@ -737,6 +737,8 @@ function processTableSnapshotFromProcesses(
   return { childrenByParent, commandById };
 }
 
+const PROMPT_DAEMON_NAME = /^gitstatusd(?:-|$)/;
+
 function deriveSubprocessInspectResult(
   snapshot: TerminalProcessTableSnapshot,
   terminalPid: number,
@@ -745,13 +747,17 @@ function deriveSubprocessInspectResult(
   const commandName = (pid: number) =>
     normalizeChildCommandName(snapshot.commandById.get(pid) ?? "", platform);
   const shellName = commandName(terminalPid);
-  // Async prompt themes fork childless shell helpers that are not user commands.
-  const childPid = (snapshot.childrenByParent.get(terminalPid) ?? []).find(
-    (pid) =>
+  // Async prompt themes fork childless shell helpers that are not user commands,
+  // and some keep a daemon (Powerlevel10k's gitstatusd) for the shell's whole life.
+  const childPid = (snapshot.childrenByParent.get(terminalPid) ?? []).find((pid) => {
+    const name = commandName(pid);
+    if (name !== null && PROMPT_DAEMON_NAME.test(name)) return false;
+    return (
       shellName === null ||
-      commandName(pid) !== shellName ||
-      (snapshot.childrenByParent.get(pid)?.length ?? 0) > 0,
-  );
+      name !== shellName ||
+      (snapshot.childrenByParent.get(pid)?.length ?? 0) > 0
+    );
+  });
   if (childPid === undefined) {
     return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
   }
