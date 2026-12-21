@@ -12,7 +12,8 @@ import {
   pickedQuery,
   rankMessageMatches,
 } from "@t3tools/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ThreadSearchScope } from "@t3tools/client-runtime/state/thread-search";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
@@ -68,7 +69,7 @@ function useProviderEntryByEnvironmentAndInstanceId() {
   );
 }
 
-function useConnectedThreadSearch(query: string) {
+function useConnectedThreadSearch(query: string, scope: ThreadSearchScope = {}) {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
@@ -87,8 +88,22 @@ function useConnectedThreadSearch(query: string) {
   return useThreadSearch(
     environmentIds,
     query,
-    environmentLabels === undefined ? {} : { environmentLabels },
+    environmentLabels === undefined ? scope : { ...scope, environmentLabels },
   );
+}
+
+/**
+ * Mounts the older settled threads matching `query` by title, branch or PR, which the thread
+ * list leaves out until a search asks for them, so a picker ranking that list finds them too.
+ */
+export function useOlderSettledThreadSearch(
+  query: string,
+  projectIds: ReadonlyArray<ProjectId> | undefined,
+): void {
+  useConnectedThreadSearch(query, {
+    titlesOnly: true,
+    ...(projectIds === undefined ? {} : { projectIds }),
+  });
 }
 
 /**

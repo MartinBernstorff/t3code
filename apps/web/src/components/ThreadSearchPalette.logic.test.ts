@@ -83,13 +83,22 @@ describe("searchThreadsForPalette", () => {
     }).map((group) => [group.label, group.threads.map((candidate) => candidate.title)]);
   const search = (query: string) => searchGroups(query).flatMap(([, titles]) => titles);
 
-  it("groups unsettled threads like the sidebar: pinned, active, snoozed", () => {
+  it("groups threads like the sidebar: pinned, active, snoozed, then settled last", () => {
     expect(searchGroups("")).toEqual([
       ["Pinned", ["pinned"]],
       ["Active", ["newer active", "older active", "linked"]],
       ["Snoozed", ["snoozed"]],
+      ["Settled", ["settled"]],
     ]);
-    expect(search("settled")).toEqual([]);
+    expect(search("settled")).toEqual(["settled"]);
+  });
+
+  it("orders settled threads most recently settled first", () => {
+    const settled = [
+      thread("earlier", { settledOverride: "settled", settledAt: "2026-03-08T11:00:00.000Z" }),
+      thread("later", { settledOverride: "settled", settledAt: "2026-03-09T11:00:00.000Z" }),
+    ];
+    expect(searchGroups("", settled)).toEqual([["Settled", ["later", "earlier"]]]);
   });
 
   it("groups by the sidebar's nested lanes under one header, each lane in its own order", () => {
