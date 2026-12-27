@@ -2,7 +2,11 @@ name: Release fork CLI
 
 # Publishes this fork's linux-x64 CLI in the layout scripts/install.sh and `t3 update` expect,
 # for hosts that set T3CODE_RELEASE_BASE_URL to this repository's releases.
+# nero installs the newest release by itself, so a push to main deploys there.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
