@@ -50,7 +50,7 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]):
  * Resolves when the clone finishes, or null once it is removed. A failed or
  * cancelled clone keeps waiting, since the composer offers a retry.
  */
-function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
+function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOnFailure: boolean) {
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     const atom = environmentProjectClonesAtom(environmentId);
     let seen = false;
@@ -60,14 +60,20 @@ function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
       if (settled) return;
       const clone = clones.find((candidate) => candidate.projectId === projectId);
       if (clone) seen = true;
-      const result = clone?.phase === "done" ? clone : !clone && seen ? null : undefined;
+      const result =
+        clone?.phase === "done" || (stopOnFailure && clone && clone.phase !== "running")
+          ? clone
+          : !clone && seen
+            ? null
+            : undefined;
       if (result === undefined) return;
       settled = true;
       unsubscribe?.();
       resolve(result);
     };
     unsubscribe = appAtomRegistry.subscribe(atom, check);
-    check(appAtomRegistry.get(atom));
+    if (settled) unsubscribe();
+    else check(appAtomRegistry.get(atom));
   });
 }
 
@@ -97,12 +103,13 @@ export function dismissProjectFileCopy(ref: ScopedProjectRef) {
 }
 
 /**
- * Clones a project onto another machine, then copies the chosen ignored files
- * from the source. The client relays the files because the two servers never
- * talk to each other. Resolves once the clone starts. The caller opens the new
- * project, whose composer shows the clone and copy progress, so nothing toasts.
+ * Clones onto another machine and relays ignored files through this client.
+ * A handoff waits for setup to finish before it uses the project.
  */
-export async function addProjectToMachine(input: AddProjectToMachineInput): Promise<void> {
+export async function addProjectToMachine(
+  input: AddProjectToMachineInput,
+  options?: { readonly waitUntilReady: true },
+): Promise<void> {
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -145,12 +152,17 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
     throw new Error(failureMessage(started));
   }
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
-  if (reads.length === 0) return;
+  if (reads.length === 0 && !options) return;
 
-  void (async () => {
-    const clone = await waitForClone(input.target.environmentId, input.projectId);
-    if (!clone) {
+  const finish = async () => {
+    const clone = await waitForClone(
+      input.target.environmentId,
+      input.projectId,
+      options !== undefined,
+    );
+    if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
+      if (options) throw new Error(clone?.error ?? "Could not start the clone.");
       return;
     }
     const failed: Array<string> = [];
@@ -187,5 +199,8 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
             failures: failed,
           },
     );
-  })();
+    if (options && failed.length > 0) throw new Error(failed.join("\n"));
+  };
+  if (options) await finish();
+  else void finish();
 }

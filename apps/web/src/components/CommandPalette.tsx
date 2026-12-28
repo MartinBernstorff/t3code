@@ -80,6 +80,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
+  MonitorUpIcon,
   PanelLeftIcon,
   PinIcon,
   PinOffIcon,
@@ -287,6 +288,9 @@ import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/set
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { settleAndAdvance } from "../settleAndAdvance";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { useUiStateStore } from "../uiStateStore";
@@ -1533,6 +1537,21 @@ function OpenCommandPaletteDialog(props: {
         }
       },
     });
+
+    if (
+      threadCanStartHandoff(activeThread.handoff) &&
+      readCanMoveThreads(activeThread.environmentId)
+    ) {
+      actionItems.push({
+        kind: "action",
+        value: "action:continue-elsewhere",
+        searchTerms: ["continue", "move", "handoff", "another machine", "linked", "thread"],
+        title: "Continue on another machine…",
+        icon: <MonitorUpIcon className={ITEM_ICON_CLASS} />,
+        disabled: !threadRuntimeCanArchive(activeThread.runtime),
+        run: async () => openThreadHandoffDialog(threadRef),
+      });
+    }
 
     const now = new Date(snoozeClockMs);
     const runSnooze = async (snoozedUntil: string) => {

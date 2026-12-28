@@ -2,6 +2,8 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { userEvent } from "vite-plus/test/browser";
+
 import { act, render } from "../../test/render";
 
 const project = vi.hoisted(() => {
@@ -45,7 +47,14 @@ vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
 }));
 vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
   ...(await original()),
-  useAddProjectTargets: (() => []) as never,
+  useAddProjectTargets: (() => [
+    { environmentId: "environment-2", label: "Box", machine: "server" },
+  ]) as never,
+}));
+const clone = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
+  ...(await original()),
+  addProjectToMachine: clone,
 }));
 vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
   ...(await original()),
@@ -91,5 +100,30 @@ describe("AddProjectToMachineDialog", () => {
     await act(() => project.set(PROJECT));
 
     await expect.element(screen.getByText("Add to another machine")).not.toBeInTheDocument();
+  });
+
+  it("keeps the move waiting in the clone dialog until project setup finishes", async () => {
+    project.setup(PROJECT);
+    let finishSetup = () => {};
+    clone.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSetup = resolve;
+        }),
+    );
+    const onReady = vi.fn();
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
+    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(onReady).not.toHaveBeenCalled();
+    await act(() => finishSetup());
+    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    expect(onReady).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId: targetEnvironmentId }),
+    );
   });
 });
