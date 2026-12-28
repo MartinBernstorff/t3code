@@ -51,6 +51,7 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -182,7 +183,7 @@ export function composerFileNeedsReattach(file: ComposerFileAttachment): boolean
 
 function clearStaleFileUploadMetadata(
   draft: ComposerThreadDraftState,
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
 ): ComposerThreadDraftState {
   let changed = false;
   const files = draft.files.map((file) => {
@@ -630,6 +631,8 @@ interface ComposerDraftStoreState {
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
   /** Keeps attachments over destination limits, other environments' uploads, terminal/element contexts, annotations, and review comments in source. */
   moveComposerPromptAndImages: (from: ComposerThreadTarget, to: ComposerThreadTarget) => void;
+  /** Moves everything the user wrote or attached, unless the destination holds a draft of its own. */
+  moveComposerContent: (from: ComposerThreadTarget, to: ComposerThreadTarget) => void;
 }
 
 export interface EffectiveComposerModelState {
@@ -783,6 +786,17 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
 function composerImageDedupKey(image: ComposerImageAttachment): string {
   // Hydrated images get fresh lastModified values, so exclude it from dedupe.
   return `${image.mimeType}\u0000${image.sizeBytes}\u0000${image.name}`;
+}
+
+function composerDraftContent({
+  modelSelectionByProvider: _modelSelectionByProvider,
+  activeProvider: _activeProvider,
+  modelSelectionExplicit: _modelSelectionExplicit,
+  runtimeMode: _runtimeMode,
+  interactionMode: _interactionMode,
+  ...content
+}: ComposerThreadDraftState) {
+  return content;
 }
 
 export function composerFileDedupKey(
@@ -4103,6 +4117,43 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        moveComposerContent: (from, to) => {
+          const fromKey = resolveComposerDraftKey(get(), from) ?? "";
+          const toKey = resolveComposerDraftKey(get(), to) ?? "";
+          if (fromKey.length === 0 || toKey.length === 0 || fromKey === toKey) {
+            return;
+          }
+          set((state) => {
+            const source = state.draftsByThreadKey[fromKey];
+            const destination = state.draftsByThreadKey[toKey] ?? createEmptyThreadDraft();
+            if (!source || composerDraftHasUserContent(destination)) {
+              return state;
+            }
+            const destinationEnvironmentId =
+              typeof to === "string"
+                ? (state.draftThreadsByThreadKey[toKey]?.environmentId ??
+                  parseScopedThreadKey(toKey)?.environmentId ??
+                  null)
+                : to.environmentId;
+            const nextDestination = clearStaleFileUploadMetadata(
+              { ...destination, ...composerDraftContent(source) },
+              destinationEnvironmentId,
+            );
+            // Moved images still use these blob URLs at the destination; do not revoke them.
+            const nextSource: ComposerThreadDraftState = {
+              ...source,
+              ...composerDraftContent(createEmptyThreadDraft()),
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextSource)) {
+              delete nextDraftsByThreadKey[fromKey];
+            } else {
+              nextDraftsByThreadKey[fromKey] = nextSource;
+            }
+            nextDraftsByThreadKey[toKey] = nextDestination;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
         moveComposerPromptAndImages: (from, to) => {
           const fromKey = resolveComposerDraftKey(get(), from) ?? "";
           const toKey = resolveComposerDraftKey(get(), to) ?? "";
@@ -4306,6 +4357,29 @@ export function subscribeComposerDraftModelReconciliation(input: {
   );
   return () => {
     unsubscribeMatches();
+    unsubscribeDrafts();
+  };
+}
+
+/** Moves unsent drafts to the thread a move continues as; see `subscribeMovedThreadDrafts`. */
+export function subscribeMovedComposerDrafts(
+  input: Omit<Parameters<typeof subscribeMovedThreadDrafts>[0], "draftKeysAtom" | "move">,
+): () => void {
+  const draftKeysOf = (drafts: ComposerDraftStoreState["draftsByThreadKey"]) =>
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      composerDraftHasUserContent(draft) ? [key] : [],
+    );
+  const draftKeysAtom = Atom.make(draftKeysOf(composerDraftStore.getState().draftsByThreadKey));
+  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
+    input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
+  );
+  const unsubscribeMoves = subscribeMovedThreadDrafts({
+    ...input,
+    draftKeysAtom,
+    move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
+  });
+  return () => {
+    unsubscribeMoves();
     unsubscribeDrafts();
   };
 }

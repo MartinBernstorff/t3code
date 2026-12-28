@@ -397,6 +397,8 @@ export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
 
 export interface ProjectionTimelinePageOptions {
   readonly afterPosition?: number;
+  /** Reads the `limit` items just before this position instead of the first ones. */
+  readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "activity";
@@ -406,6 +408,8 @@ export interface ProjectionTimelinePage {
   readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly totalItems: number;
   readonly hasMore: boolean;
+  /** With `beforePosition`, whether older items remain. */
+  readonly hasEarlier?: boolean;
 }
 
 export interface ShellSnapshotOptions {
@@ -4083,6 +4087,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             )
             AND json_extract(t.payload_json, '$.archivedAt') IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
             AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
@@ -6048,6 +6053,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               .filter((row) =>
                 options.itemId === undefined
                   ? row.position > (options.afterPosition ?? -1) &&
+                    row.position < (options.beforePosition ?? Number.POSITIVE_INFINITY) &&
                     (options.view === "activity" ||
                       ["user_message", "assistant_message", "proposed_plan"].includes(
                         row.item.type,
@@ -6057,7 +6063,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               .filter(
                 (row) => attachmentOwners?.has(`${row.sourceThreadId}:${row.sourceItemId}`) ?? true,
               );
-            const page = matching.slice(0, options.limit);
+            const page =
+              options.beforePosition === undefined
+                ? matching.slice(0, options.limit)
+                : matching.slice(-options.limit);
             const sources = yield* encodeTimelineSources(
               page
                 .filter((row) => row.synthetic === undefined)
@@ -6109,7 +6118,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             return {
               items,
               totalItems: index.visible.length,
-              hasMore: matching.length > page.length,
+              hasMore: options.beforePosition === undefined && matching.length > page.length,
+              hasEarlier: options.beforePosition !== undefined && matching.length > page.length,
             };
           }),
         )

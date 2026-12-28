@@ -15,6 +15,7 @@ import {
   ContextHandoffId,
   ContextTransferId,
   EventId,
+  GitRefName,
   GuestMessageId,
   GuestShareId,
   IsoDateTime,
@@ -144,6 +145,14 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 
+/** The git work a move sent with its import, so a retry confirms that import as sent. */
+const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  branch: Schema.NullOr(GitRefName),
+  tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+
 /**
  * A thread moving to a linked environment. `pending` waits for the thread's turn to end;
  * `departing` takes no new runs; `departed` continues there as `threadId` and only reads here.
@@ -167,6 +176,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+    sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -506,6 +516,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /** Local branches from a previous move. The original child threads stay on the source. */
+  movedSubagentBranches: Schema.optional(Schema.Array(GitRefName)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -1678,6 +1690,13 @@ const OrchestrationV2HandoffRequestFields = {
   handoffStatus: OrchestrationV2HandoffRequestStatus,
   acceptedEnvironmentId: Schema.optional(EnvironmentId),
   acceptedLabel: Schema.optional(Schema.String),
+  /** The move accepting started, so its failure reaches this card. */
+  acceptedHandoffId: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Why the accepted move failed. The status stays `accepted`, the user's answer: a new
+   * status value would be rejected by clients that predate it.
+   */
+  failure: Schema.optional(Schema.String),
 } as const;
 
 export const OrchestrationV2TurnItem = Schema.Union([

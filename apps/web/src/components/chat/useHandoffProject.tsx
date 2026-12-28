@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedThreadRef,
+  ThreadHandoffProjectChoice,
+} from "@t3tools/contracts";
 import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
@@ -12,6 +18,7 @@ export function useHandoffProject(
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
+  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
 ) {
   const thread = useThreadShell(threadRef);
   const source = useProject(
@@ -20,13 +27,18 @@ export function useHandoffProject(
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const candidates = needsProject
+  const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches = key
-    ? candidates.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-    : [];
+  const candidates =
+    needsProject && projectChoices
+      ? [
+          ...projectChoices,
+          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
+        ]
+      : synced;
+  const identity = source?.repositoryIdentity;
+  const matches = identity && !projectChoices ? projectsWithRepository(synced, identity) : [];
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,

@@ -47,7 +47,9 @@ vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
 }));
 vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
   ...(await original()),
-  useAddProjectTargets: (() => [{ environmentId: "environment-2", label: "Box" }]) as never,
+  useAddProjectTargets: (() => [
+    { environmentId: "environment-2", label: "Box", machine: "server" },
+  ]) as never,
 }));
 const clone = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
