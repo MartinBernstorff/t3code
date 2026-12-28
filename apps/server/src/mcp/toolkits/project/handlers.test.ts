@@ -34,6 +34,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
@@ -525,7 +526,13 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         messages: [],
         worktreePath: worktree,
       })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(Layer.merge(dependencies, imports)));
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+        ),
+      );
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
 
     yield* fileSystem.remove(worktree, { recursive: true });
@@ -641,7 +648,11 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
         Stream.unwrap,
         Stream.runCollect,
         Effect.provide(
-          Layer.merge(dependencies, Layer.mock(ThreadImportService.ThreadImportService)({})),
+          Layer.mergeAll(
+            dependencies,
+            Layer.mock(ThreadImportService.ThreadImportService)({}),
+            Layer.mock(HandoffImport.HandoffImport)({}),
+          ),
         ),
       );
     expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
