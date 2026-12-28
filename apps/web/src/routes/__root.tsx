@@ -187,7 +187,6 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
-  <ThreadHandoffDialogHost />;
   const appShell = (
     <CommandPalette>
       <AppSidebarLayout>
@@ -218,6 +217,7 @@ function RootRouteBranch() {
         <LinearIssueDialogHost />
         <ThreadTagDialogHost />
         <GuestShareDialogHost />
+        <ThreadHandoffDialogHost />
         <ProjectCloneToastCoordinator />
         <AddProjectToMachineDialogHost />
         {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
