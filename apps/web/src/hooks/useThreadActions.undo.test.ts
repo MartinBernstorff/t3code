@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -14,6 +15,7 @@ const commands = vi.hoisted(() => ({
   unarchive: vi.fn(),
   delete: vi.fn(),
   settle: vi.fn(),
+  interruptTurn: vi.fn(),
   unsettle: vi.fn(),
   snooze: vi.fn(),
   unsnooze: vi.fn(),
@@ -53,13 +55,18 @@ const threadShell = vi.hoisted(() => ({
   projectId: "project",
   environmentId: "undo-env",
   session: null,
+  runtime: null as { status: string } | null,
 }));
+const confirm = vi.hoisted(() => vi.fn());
+const waitForThreadRunEnd = vi.hoisted(() => vi.fn());
+vi.mock("../localApi", () => ({ readLocalApi: () => ({ dialogs: { confirm } }) }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  waitForThreadRunEnd,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
@@ -76,6 +83,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.delete;
       case threadEnvironment.settle:
         return commands.settle;
+      case threadEnvironment.interruptTurn:
+        return commands.interruptTurn;
       case threadEnvironment.unsettle:
         return commands.unsettle;
       case threadEnvironment.snooze:
@@ -108,6 +117,9 @@ beforeEach(() => {
   router.state.matches[0]!.params = {};
   threadShell.pinnedAt = null;
   threadShell.snoozedUntil = null;
+  threadShell.runtime = null;
+  confirm.mockReset().mockResolvedValue(true);
+  waitForThreadRunEnd.mockReset().mockResolvedValue(true);
   shellLoaded.current = true;
 });
 afterEach(() => {
@@ -304,6 +316,84 @@ describe("settle and snooze Undo", () => {
       input: { threadId: target.threadId, reason: "user" },
     });
   });
+});
+
+describe("settling a thread in progress", () => {
+  it.each(["preparing", "starting", "running", "waiting"])(
+    "asks, then stops a %s run and settles once it has ended",
+    async (status) => {
+      threadShell.runtime = { status };
+      let endRun!: (ended: boolean) => void;
+      waitForThreadRunEnd.mockReturnValue(
+        new Promise<boolean>((resolve) => {
+          endRun = resolve;
+        }),
+      );
+      const settled = useThreadActions().settleThread(target);
+      await vi.waitFor(() => expect(waitForThreadRunEnd).toHaveBeenCalledOnce());
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("Stop and settle"),
+        expect.objectContaining({ confirmLabel: "Stop and settle" }),
+      );
+      expect(commands.interruptTurn).toHaveBeenCalledOnce();
+      expect(commands.settle).not.toHaveBeenCalled();
+      endRun(true);
+      expect((await settled)._tag).toBe("Success");
+      expect(commands.settle).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does nothing when the question is cancelled", async () => {
+    threadShell.runtime = { status: "running" };
+    confirm.mockResolvedValue(false);
+    const result = await useThreadActions().settleThread(target);
+    expect(isAtomCommandInterrupted(result)).toBe(true);
+    expect(commands.interruptTurn).not.toHaveBeenCalled();
+    expect(commands.settle).not.toHaveBeenCalled();
+  });
+
+  it("settles without stopping when the run ends while the question is open", async () => {
+    threadShell.runtime = { status: "running" };
+    confirm.mockImplementation(async () => {
+      threadShell.runtime = { status: "completed" };
+      return true;
+    });
+    await useThreadActions().settleThread(target);
+    expect(commands.interruptTurn).not.toHaveBeenCalled();
+    expect(commands.settle).toHaveBeenCalledOnce();
+  });
+
+  it("does not ask again after a bulk settle already asked", async () => {
+    threadShell.runtime = { status: "running" };
+    await useThreadActions().settleThread(target, { stopConfirmed: true });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(commands.interruptTurn).toHaveBeenCalledOnce();
+    expect(commands.settle).toHaveBeenCalledOnce();
+  });
+
+  it.each(["stop fails", "the run does not end"])("does not settle when %s", async (reason) => {
+    threadShell.runtime = { status: "running" };
+    if (reason === "stop fails") {
+      commands.interruptTurn.mockResolvedValue({
+        _tag: "Failure",
+        cause: Cause.fail(new Error("Stop failed")),
+      });
+    } else waitForThreadRunEnd.mockResolvedValue(false);
+    const result = await useThreadActions().settleThread(target);
+    expect(result._tag).toBe("Failure");
+    expect(isAtomCommandInterrupted(result)).toBe(false);
+    expect(commands.settle).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { status: "idle" }, { status: "completed" }, { status: "queued" }])(
+    "settles without asking when the runtime is %o",
+    async (runtime) => {
+      threadShell.runtime = runtime;
+      await useThreadActions().settleThread(target);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(commands.settle).toHaveBeenCalledOnce();
+    },
+  );
 });
 
 describe("archive and delete Undo expiry", () => {

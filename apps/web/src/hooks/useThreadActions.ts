@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadRunInProgress, threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -39,6 +39,7 @@ import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
+import { confirmStopAndSettle } from "../lib/stopAndSettleConfirm";
 import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
@@ -47,6 +48,7 @@ import {
   readProject,
   readThreadShell,
   readThreadShells,
+  waitForThreadRunEnd,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -85,6 +87,21 @@ export class ThreadSettlementUnsupportedError extends Schema.TaggedError<ThreadS
 ) {
   override get message(): string {
     return "This environment's server does not support settling yet. Update the server to use Settle.";
+  }
+}
+
+// Providers can take a while to acknowledge Stop, and the server rejects a settle until they do.
+const STOP_BEFORE_SETTLE_TIMEOUT_MS = 30_000;
+
+export class ThreadStopBeforeSettleTimeoutError extends Schema.TaggedError<ThreadStopBeforeSettleTimeoutError>()(
+  "ThreadStopBeforeSettleTimeoutError",
+  {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  },
+) {
+  override get message(): string {
+    return "The thread is still stopping. Settle it again once it has stopped.";
   }
 }
 
@@ -288,6 +305,9 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const settleThreadMutation = useOrchestrationCommand(threadEnvironment.settle, {
+    reportFailure: false,
+  });
+  const interruptThreadTurnMutation = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
   const unsettleThreadMutation = useOrchestrationCommand(threadEnvironment.unsettle, {
@@ -792,7 +812,40 @@ export function useThreadActions() {
     return result;
   };
 
-  const settleThread = async (target: ScopedThreadRef) => {
+  const stopBeforeSettle = async (target: ScopedThreadRef, confirmed: boolean) => {
+    const thread = readThreadShell(target);
+    if (!thread || !threadRunInProgress(thread.runtime)) return AsyncResult.success(undefined);
+    const permissionFailure = threadOperationFailure(target);
+    if (permissionFailure) return permissionFailure;
+    if (!confirmed) {
+      const confirmation = await confirmStopAndSettle([thread]);
+      if (confirmation._tag === "Failure") return confirmation;
+      // Callers treat an interrupted settle as cancelled: no error toast and no navigation.
+      if (!confirmation.value) return AsyncResult.failure(Cause.interrupt());
+      // The run can end on its own while the dialog is open.
+      if (!threadRunInProgress(readThreadShell(target)?.runtime)) {
+        return AsyncResult.success(undefined);
+      }
+    }
+    const stopped = await interruptThreadTurnMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
+    if (stopped._tag === "Failure") return stopped;
+    if (await waitForThreadRunEnd(target, STOP_BEFORE_SETTLE_TIMEOUT_MS)) {
+      return AsyncResult.success(undefined);
+    }
+    return AsyncResult.failure(
+      Cause.fail(
+        new ThreadStopBeforeSettleTimeoutError({
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+        }),
+      ),
+    );
+  };
+
+  const settleThread = async (target: ScopedThreadRef, opts: { stopConfirmed?: boolean } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -803,6 +856,8 @@ export function useThreadActions() {
         ),
       );
     }
+    const stopResult = await stopBeforeSettle(target, opts.stopConfirmed === true);
+    if (stopResult._tag === "Failure") return stopResult;
     const resolved = resolveThreadTarget(target);
     // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const nowIso = new Date().toISOString();

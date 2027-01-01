@@ -127,6 +127,18 @@ export function threadRuntimeCanArchive(runtime: ThreadRuntimeSummary | null | u
   );
 }
 
+/** A run the server will not settle until it ends. Queued messages and background work are not. */
+export function threadRunInProgress(
+  runtime: Pick<ThreadRuntimeSummary, "status"> | null | undefined,
+): boolean {
+  return (
+    runtime?.status === "preparing" ||
+    runtime?.status === "starting" ||
+    runtime?.status === "running" ||
+    runtime?.status === "waiting"
+  );
+}
+
 function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolean {
   return (
     status === "preparing" ||
