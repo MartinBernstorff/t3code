@@ -48,6 +48,7 @@ import {
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
+  threadRunInProgress,
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
@@ -267,6 +268,7 @@ import {
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SidebarFocusBar } from "./sidebar/SidebarFocusBar";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { confirmStopAndSettle } from "../lib/stopAndSettleConfirm";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
@@ -1892,14 +1894,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const attemptSettle = (
     threadRef: ScopedThreadRef,
-    opts: { coSettlingKeys?: ReadonlySet<string> } = {},
+    opts: { coSettlingKeys?: ReadonlySet<string>; stopConfirmed?: boolean } = {},
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
       if (settlingThreadKeysRef.current.has(threadKey)) return;
       settlingThreadKeysRef.current.add(threadKey);
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
-      const result = await settleThread(threadRef);
+      const result = await settleThread(threadRef, {
+        stopConfirmed: opts.stopConfirmed === true,
+      });
       settlingThreadKeysRef.current.delete(threadKey);
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
@@ -1931,11 +1935,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => registerSettleAndAdvance(attemptSettle), [attemptSettle]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
-    for (const threadKey of threadKeys) {
+    const threads = threadKeys.flatMap((threadKey) => {
       const thread = threadByKeyRef.current.get(threadKey);
-      if (!thread || thread.settledOverride === "settled") continue;
-      attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
-    }
+      return thread && thread.settledOverride !== "settled" ? [thread] : [];
+    });
+    const running = new Set(threads.filter((thread) => threadRunInProgress(thread.runtime)));
+    void (async () => {
+      // One question for the whole selection; cancelling it settles nothing.
+      if (running.size > 1) {
+        const confirmation = await confirmStopAndSettle([...running]);
+        if (confirmation._tag === "Failure" || !confirmation.value) return;
+      }
+      for (const thread of threads) {
+        attemptSettle(scopeThreadRef(thread.environmentId, thread.id), {
+          coSettlingKeys,
+          stopConfirmed: running.size > 1 && running.has(thread),
+        });
+      }
+    })();
   };
   const attemptUnsettle = (threadRef: ScopedThreadRef) => {
     void (async () => {

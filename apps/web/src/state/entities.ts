@@ -27,6 +27,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
+import { threadRunInProgress } from "@t3tools/client-runtime/state/models";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
@@ -327,6 +328,16 @@ export function waitForProjectRemoval(ref: ScopedProjectRef, timeoutMs = 5_000):
 
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+}
+
+/** False when the thread's run is still open after `timeoutMs`. */
+export function waitForThreadRunEnd(ref: ScopedThreadRef, timeoutMs: number): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentThreadShells.threadShellAtom(ref),
+    predicate: (thread) => !threadRunInProgress(thread?.runtime),
+    timeoutMs,
+  });
 }
 
 export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
