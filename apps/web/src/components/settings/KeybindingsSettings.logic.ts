@@ -218,6 +218,7 @@ const KEYBINDING_GROUPS = [
       "filePicker",
       "projectSearch",
       "threadSearch",
+      "settings",
       "editor",
     ],
   },
@@ -390,6 +391,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (usageMetric) return `Usage: ${usageMetric.label}`;
   const usagePeriod = WINDOW_OPTIONS.find((option) => option.command === command);
   if (usagePeriod) return `Usage: Period: ${usagePeriod.label}`;
+  if (command === "settings.open") return "Open Settings";
   if (command === "view.reopenClosed") return "Reopen Closed Tab";
   if (command === "preview.focusUrl") return "Preview: Focus URL";
   const raw = String(command);

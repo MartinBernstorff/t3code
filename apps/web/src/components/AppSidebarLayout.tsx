@@ -11,6 +11,7 @@ import { useLocation, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { dispatchCommandPalette } from "../commandPaletteStore";
 import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
@@ -189,6 +190,38 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
   };
 }
 
+// Capture phase, so the shortcut also works while the terminal has focus.
+export function registerSettingsCommands(router: AnyRouter): () => void {
+  const openSettings = () => {
+    dispatchCommandPalette({ _tag: "SetOpen", open: false });
+    if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
+      void router.navigate({ to: "/settings" });
+  };
+  const disposers = [
+    registerCommands(
+      {
+        "settings.open": (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) openSettings();
+        },
+      },
+      {
+        capture: true,
+        when: (event) => !isKeybindingCaptureTarget(event),
+        context: () => ({
+          ...readRoutePanelsOpen(router),
+          usagePageOpen: readUsagePageOpen(router),
+        }),
+      },
+    ),
+    registerMenuAction("open-settings", openSettings),
+  ];
+  return () => {
+    for (const dispose of disposers) dispose();
+  };
+}
+
 // Escape leaves the pull requests page when no scope (a selection, a dialog,
 // a drag) claimed it, so it observes after every other scope.
 function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
@@ -293,10 +326,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
-    registerMenuAction("open-settings", () => {
-      if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
-        void router.navigate({ to: "/settings" });
-    }),
+    registerSettingsCommands(router),
   ];
   return () => {
     for (const dispose of disposers) dispose();
