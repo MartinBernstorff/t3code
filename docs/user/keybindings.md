@@ -3,6 +3,11 @@
 Customize shortcuts in **Settings → Keybindings** on web and desktop. That page
 also lists the command IDs and defaults available in your version.
 
+## Open Settings
+
+Press `mod+,` to open Settings from anywhere in the app, including the terminal.
+Change it under **Open Settings** in Keybindings.
+
 ## Composer controls
 
 `mod+shift+d` starts dictation in the focused editor, or the composer, and finishes it on the next press;
